@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -28,6 +30,11 @@ jobs:
           sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />\n</manifest>#' $M
           sed -i 's#<application#<application android:requestLegacyExternalStorage="true"#' $M
       - run: npx cap sync android
+      - name: Set the app version
+        run: |
+          V=$(node -p "require('./package.json').version")
+          sed -i "s/versionCode 1$/versionCode $((100 + GITHUB_RUN_NUMBER))/; s/versionName \"1.0\"/versionName \"$V\"/" android/app/build.gradle
+          grep -E 'versionCode|versionName' android/app/build.gradle
       - name: Build release APK
         run: chmod +x android/gradlew && cd android && ./gradlew assembleRelease
       - name: Sign APK with your permanent key
@@ -45,3 +52,12 @@ jobs:
         with:
           name: Inspector-Studio-APK
           path: Inspector-Studio.apk
+      - name: Publish a release when the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          N="V${V%%.*}"
+          if gh release view "v$V" >/dev/null 2>&1; then echo "Release v$V already exists"; exit 0; fi
+          cp Inspector-Studio.apk "Inspector-Studio-$N.apk"
+          gh release create "v$V" "Inspector-Studio-$N.apk" --target "$GITHUB_SHA" --title "$N- Inspector Studio" --notes-file RELEASE_NOTES.md --latest
